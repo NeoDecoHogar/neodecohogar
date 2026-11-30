@@ -254,8 +254,9 @@ const WHATSAPP_NUMBER = "5491158707134";
 const discountFor = n => n == null ? 0 : n <= 5000 ? 0.05 : n <= 10000 ? 0.07 : 0.10;
 const finalPrice = n => n == null ? n : Math.round(n * (1 - discountFor(n)));
 // Productos con precio fijo (noDiscount) no llevan descuento por tramo.
-const cardDiscount = (p, n) => p.noDiscount ? 0 : discountFor(n);
-const cardPrice = (p, n) => n == null ? n : Math.round(n * (1 - cardDiscount(p, n)));
+// Productos con salePrice: se muestra el de lista tachado y el salePrice exacto como final.
+const cardDiscount = (p, n) => p.salePrice && n === p.price ? 1 - p.salePrice / p.price : p.noDiscount ? 0 : discountFor(n);
+const cardPrice = (p, n) => n == null ? n : p.salePrice && n === p.price ? p.salePrice : Math.round(n * (1 - cardDiscount(p, n)));
 // Foto según el color elegido, si el color trae la suya.
 const partOpt = (p, sel, pt) => pt.options.find(o => o.name === sel.parts[pt.key]);
 const comboText = (p, sel) => p.parts.map(pt => `${pt.noun} ${sel.parts[pt.key].toLowerCase()}`).join(" + ");
@@ -334,6 +335,10 @@ const hornitoFormats = [
   {name:"Hornito celeste", price:12000, img:"HOR-CELESTE"},
   {name:"Hornito rojo", price:12000, img:"HOR-ROJO"}
 ];
+// Combos: difusor + vela. Lista $16.700 tachado, final fijo $15.000 (10% OFF).
+const comboFormats = [
+  {name:"Combo aromatizador + vela", price:16700, salePrice:15000, img:"COMBO-AROMVELA", note:"Incluye difusor y vela en cuenco de madera"}
+];
 const bombonFormats = [
   {name:"Bolsita 40g", price:3500, img:"BOMBON"},
   {name:"Cajita 100g", price:7500, img:"BOMBON"}
@@ -343,7 +348,10 @@ function buildFormatCards(){
   let list = [];
   let n = 1;
   navidadFormats.forEach(f => {
-    list.push({fid:"NAV-"+(n++), cat:"Navidad", name:f.name, price:f.price, noDiscount:f.noDiscount||false, tone:"xmas", icon:"🎄", img:f.parts ? f.parts[0].options[0].img : f.colors[0].img, aromas:aromasVelas, colors:f.colors, parts:f.parts, soldOut:f.soldOut||false});
+    list.push({fid:"NAV-"+(n++), cat:"Navidad", also:f.parts ? ["Combos"] : [], name:f.name, price:f.price, noDiscount:f.noDiscount||false, tone:"xmas", icon:"🎄", img:f.parts ? f.parts[0].options[0].img : f.colors[0].img, aromas:aromasVelas, colors:f.colors, parts:f.parts, soldOut:f.soldOut||false});
+  });
+  comboFormats.forEach(f => {
+    list.push({fid:"CMB-"+(n++), cat:"Combos", also:["Navidad"], name:f.name, price:f.price, salePrice:f.salePrice, tone:"xmas", icon:"🎁", img:f.img, aromas:aromasDifusor, aromas2:aromasVelas, aromaLabels:["Aroma del difusor","Aroma de la vela"], note:f.note, soldOut:f.soldOut||false});
   });
   difusorFormats.forEach(f => {
     list.push({fid:"DIF-"+(n++), cat:"Difusores", name:f.name, price:f.price, refillPrice:f.refillPrice, tone:"teal", icon:"🎋", img:f.img, aromas:aromasDifusor, soldOut:f.soldOut||false});
@@ -370,7 +378,7 @@ const toneMap = {
   rose:{bg:"var(--rose-bg)",fg:"var(--rose)"},
   xmas:{bg:"#F6E4E1",fg:"#A8262B"}
 };
-const cats = ["Todos","Navidad","Difusores","Velas souvenir","Velas aromáticas","Bombones Hornito"];
+const cats = ["Todos","Navidad","Combos","Difusores","Velas souvenir","Velas aromáticas","Bombones Hornito"];
 let activeCat = "Todos";
 let cart = {};
 // La clave cambia con cada cambio de precios para que no queden carritos guardados con precios viejos.
@@ -383,6 +391,7 @@ const selection = {};
 formatCards.forEach(card => {
   selection[card.fid] = {
     aroma: card.aromas ? card.aromas[0].name : null,
+    aroma2: card.aromas2 ? card.aromas2[0].name : null,
     color: card.colors ? card.colors[0].name : null,
     shape: card.shapes ? card.shapes[0] : null,
     tipo: card.refillPrice != null ? "Nuevo" : null,
@@ -499,7 +508,10 @@ function renderGrid(){
     const aromaOptions = p.aromas
       ? p.aromas.map(a => `<option value="${a.name}"${a.name===sel.aroma?" selected":""}>${a.name}</option>`).join("")
       : "";
-    const aromaBlock = p.aromas
+    const aromaSelect = (list, field, cur) => `<select class="arom-select" data-fid="${p.fid}" data-field="${field}">${list.map(a => `<option value="${a.name}"${a.name===cur?" selected":""}>${a.name}</option>`).join("")}</select>`;
+    const aromaBlock = p.aromas2
+      ? `<div class="field-label">${p.aromaLabels[0]}</div>${aromaSelect(p.aromas, "aroma", sel.aroma)}<div class="field-label">${p.aromaLabels[1]}</div>${aromaSelect(p.aromas2, "aroma2", sel.aroma2)}`
+      : p.aromas
       ? `<select class="arom-select" data-fid="${p.fid}" data-field="aroma">${aromaOptions}</select>`
       : "";
 
@@ -573,12 +585,13 @@ function addToCart(card){
   trackEvent("agregar/" + slugify(card.name), card.name);
   const sel = selection[card.fid];
   const combo = card.parts ? comboText(card, sel) : null;
-  const key = card.fid + "::" + sel.aroma + (sel.color ? "::" + sel.color : "") + (combo ? "::" + combo : "") + (sel.shape ? "::" + sel.shape : "") + (sel.tipo ? "::" + sel.tipo : "");
+  const aromaTxt = card.aromas2 ? `Difusor ${sel.aroma} + Vela ${sel.aroma2}` : sel.aroma;
+  const key = card.fid + "::" + aromaTxt + (sel.color ? "::" + sel.color : "") + (combo ? "::" + combo : "") + (sel.shape ? "::" + sel.shape : "") + (sel.tipo ? "::" + sel.tipo : "");
   const price = cardPrice(card, sel.tipo === "Refill" ? card.refillPrice : card.price);
   if (cart[key]) {
     cart[key].qty += 1;
   } else {
-    cart[key] = {qty:1, cat:card.cat, name:card.name, aroma:sel.aroma, color:combo || sel.color, shape:sel.shape, tipo:sel.tipo, price:price, img:cardImg(card, sel)};
+    cart[key] = {qty:1, cat:card.cat, name:card.name, aroma:aromaTxt, color:combo || sel.color, shape:sel.shape, tipo:sel.tipo, price:price, img:cardImg(card, sel)};
   }
   saveCart();
   renderCart();
